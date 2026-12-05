@@ -94,7 +94,7 @@ Connect via Twingate SSH: `ssh <homelab_admin_user>@leader01.ssh` (after gateway
 | `homelab_admin_user` | `homelab` | Shared admin + Twingate SSH upstream user |
 | `homelab_admin_ssh_pubkey_file` | `~/.ssh/id_rsa.pub` | SSH key for admin user |
 | `node_dns_servers` | `[1.1.1.1, 9.9.9.9]` | Public DNS the k3s nodes resolve through directly (see "Node DNS" below) |
-| `extra_server_args` | `--disable=traefik --disable=gateway-api-crd` in `my-cluster` | Extra flags appended to `k3s server`; `my-cluster` disables the bundled Traefik ingress controller (unused on this cluster) so it stops listening on :80/:443 on every node, and the Gateway API CRD component that k3s ships from v1.37. Changing this value changes the leader's `k3s.service` unit, which restarts the k3s server |
+| `extra_server_args` | `--disable=traefik --disable=gateway-api-crd --disable=servicelb` in `my-cluster` | Extra flags appended to `k3s server`; `my-cluster` disables the bundled Traefik ingress controller (unused on this cluster) so it stops listening on :80/:443 on every node, the Gateway API CRD component that k3s ships from v1.37, and the bundled ServiceLB load-balancer controller (see "ServiceLB" below). Changing this value changes the leader's `k3s.service` unit, which restarts the k3s server |
 | `extra_agent_args` | `""` | Extra flags appended to `k3s agent` |
 | `prereq_enable_ipv6_forwarding` | `true` (role default); `false` in `my-cluster` | Whether the `prereq` role sets `net.ipv6.conf.all.forwarding=1`. `my-cluster` is IPv4-only and its nodes don't run with it, so it's left untouched |
 
@@ -139,6 +139,29 @@ resolvectl status   # if present; NetworkManager nodes show the DNS servers per 
 
 # Confirm CoreDNS in the cluster resolves correctly from a node that's off Pi-hole
 kubectl run dns-test --rm -it --restart=Never --image=busybox:1.36 -- nslookup kubernetes.default
+```
+
+## ServiceLB (disabled)
+
+`my-cluster` sets `--disable=servicelb`. k3s's bundled ServiceLB controller and MetalLB (deployed
+separately, out of scope for this repo) both try to manage the cluster's one `LoadBalancer`
+service (Pi-hole). Every time the k3s server starts — including every reboot of the leader —
+ServiceLB briefly claims that service's load-balancer status and then releases it before MetalLB
+writes the address back, emptying it for a few seconds and breaking DNS for that long. Nothing on
+the cluster depends on ServiceLB (no `svclb` DaemonSets or pods), so it's turned off.
+
+The flag only takes effect on the leader's `k3s.service` unit, so apply it with `site.yml` limited
+to the leader, never unlimited (see "Upgrading k3s" below for why):
+
+```bash
+ansible-playbook -i inventory/my-cluster/hosts.yml site.yml --limit leader01
+```
+
+This restarts the k3s server once. Afterwards, confirm the Pi-hole service kept its
+`LoadBalancer` address across that restart:
+
+```bash
+kubectl get svc -n pihole pihole -w
 ```
 
 ## Upgrading k3s
