@@ -20,7 +20,12 @@ master_ip: "{{ hostvars[groups['k3sleaders'][0]]['ansible_default_ipv4']['addres
 # From k3s v1.37 the Gateway API CRDs are their own packaged component (`gateway-api-crd`),
 # separate from Traefik; it is disabled too so k3s never deploys or takes over that component.
 # Nothing on this cluster uses Gateway API.
-extra_server_args: "--disable=traefik --disable=gateway-api-crd"
+# k3s's bundled ServiceLB controller races MetalLB for the one LoadBalancer service on this
+# cluster (Pi-hole) every time the k3s server starts, including every leader reboot: it briefly
+# claims and then releases the service's load-balancer status, which empties the address for a
+# few seconds until MetalLB writes it back, breaking DNS for that long. Nothing on this cluster
+# depends on ServiceLB (no svclb DaemonSets or pods), so it's disabled.
+extra_server_args: "--disable=traefik --disable=gateway-api-crd --disable=servicelb"
 extra_agent_args: ""
 
 # Public DNS the k3s nodes resolve through directly, independent of DHCP/router DNS
